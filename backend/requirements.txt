@@ -1,0 +1,15 @@
+fastapi==0.111.0
+uvicorn==0.30.1
+pydantic==2.7.4
+pydantic-settings==2.3.4
+sqlalchemy==2.0.30
+aiosqlite==0.20.0
+pandas
+pandas-ta
+yfinance==0.2.40
+aiohttp==3.9.5
+numpy
+nltk==3.8.1
+scikit-learn
+scipy
+python-binance==1.0.19
