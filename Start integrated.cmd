@@ -4,7 +4,11 @@ cd /d "%~dp0"
 set ENABLE_EXTERNAL_DATA=false
 set EXPO_OFFLINE=1
 if not exist ".venv\Scripts\python.exe" (
-  py -3.12 -m venv .venv || goto fail
+  if exist "%LocalAppData%\Programs\Python\Python312\python.exe" (
+    "%LocalAppData%\Programs\Python\Python312\python.exe" -m venv .venv || goto fail
+  ) else (
+    py -3.12 -m venv .venv || goto fail
+  )
 )
 ".venv\Scripts\python.exe" -m pip install -r backend\requirements.txt || goto fail
 cd frontend
