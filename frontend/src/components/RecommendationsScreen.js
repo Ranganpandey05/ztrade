@@ -2,19 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Platform, StyleSheet, Alert } from 'react-native';
 import tw from 'twrnc';
 import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+import { getToken, authFetch } from '../services/auth';
+import theme from '../theme';
 
-const BASE_URL = Platform.OS === 'android' ? 'http://10.0.2.2:8000' : 'http://localhost:8000';
+import { BASE_URL } from '../endpoint';
 
-const TICKERS_BY_SECTOR = {
-  indian: ['RELIANCE', 'TCS', 'HDFCBANK'],
-  us: ['AAPL', 'TSLA', 'NVDA', 'MSFT'],
-  crypto: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
-  commodities: ['GC=F', 'CL=F', 'SI=F']
-};
+
 
 export default function RecommendationsScreen({ activeSector, selectedTicker, setSelectedTicker }) {
   const [signal, setSignal] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activeTickers, setActiveTickers] = useState([]);
   const [orderType, setOrderType] = useState('Market'); // Market | Limit
   const [quantity, setQuantity] = useState(1);
   const [limitPrice, setLimitPrice] = useState('');
@@ -24,37 +22,52 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
   const [triggerPrice, setTriggerPrice] = useState('');
   const [targetLevel, setTargetLevel] = useState('');
   const [stopLoss, setStopLoss] = useState('');
-  const [trailingSL, setTrailingSL] = useState(true);
 
-  // Filter tickers list based on the active sector
-  const activeTickers = TICKERS_BY_SECTOR[activeSector] || TICKERS_BY_SECTOR['indian'];
 
   // Auto-sync ticker if the selected one is not in the active sector list
   useEffect(() => {
-    if (!activeTickers.includes(selectedTicker)) {
+    if (activeTickers.length > 0 && !activeTickers.includes(selectedTicker)) {
       setSelectedTicker(activeTickers[0]);
     }
+  }, [activeSector]);
+
+  useEffect(() => {
+    // fetch tickers for sector
+    const fetchTickers = async () => {
+      try {
+        const res = await fetch(`${BASE_URL}/market/tickers?sector=${activeSector}`);
+        if (res.ok) {
+          const list = await res.json();
+          const mapped = (list || []).map(it => it.ticker || it.ticker);
+          setActiveTickers(mapped);
+          if (!mapped.includes(selectedTicker)) setSelectedTicker(mapped[0]);
+        }
+      } catch (e) {
+        console.log('Failed to fetch tickers for recommendations', e);
+      }
+    };
+    fetchTickers();
   }, [activeSector]);
 
   useEffect(() => {
     if (activeTickers.includes(selectedTicker)) {
       fetchSignalForTicker(selectedTicker);
     }
-  }, [selectedTicker]);
+  }, [selectedTicker, activeTickers]);
 
   const fetchSignalForTicker = async (ticker) => {
     try {
-      setLoading(true);
-      const res = await fetch(`${BASE_URL}/signals/${ticker}`);
+      setLoading(true); setSignal(null);
+      const res = await authFetch(`${BASE_URL}/signals/${ticker}`);
       if (res.ok) {
         const sigData = await res.json();
         setSignal(sigData);
-        
-        const currentPrice = sigData.price || 150.0;
+
+        const currentPrice = sigData.price;
         setTriggerPrice(currentPrice.toFixed(2));
         setLimitPrice(currentPrice.toFixed(2));
-        setTargetLevel(sigData.target ? sigData.target.toFixed(2) : (currentPrice * 1.05).toFixed(2));
-        setStopLoss(sigData.stop_loss ? sigData.stop_loss.toFixed(2) : (currentPrice * 0.97).toFixed(2));
+        setTargetLevel(sigData.target?.toFixed(2) ?? '');
+        setStopLoss(sigData.stop_loss?.toFixed(2) ?? '');
       }
     } catch (err) {
       console.log('Error fetching signal details:', err);
@@ -64,32 +77,42 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
   };
 
   const handlePlaceOrder = async () => {
-    if (!signal) return;
+    if (!signal || signal.ticker !== selectedTicker || !['BUY','SELL'].includes(signal.action) || !(signal.price>0)) return;
     try {
       setExecuting(true);
-      
-      const priceVal = orderType === 'Market' ? (signal.price || 150.0) : parseFloat(limitPrice);
-      
+
+      const priceVal = orderType === 'Market' ? (signal.price) : parseFloat(limitPrice);
+
       const orderPayload = {
         ticker: selectedTicker,
-        type: activeSector === 'crypto' ? 'crypto' : 'stock',
+        type: activeSector === 'crypto' ? 'crypto' : activeSector === 'commodities' ? 'commodity' : 'stock',
         action: signal.action === 'SELL' ? 'SELL' : 'BUY',
         quantity: parseFloat(quantity),
         price: priceVal,
         stop_loss: parseFloat(stopLoss)
       };
 
-      const res = await fetch(`${BASE_URL}/trades/confirm`, {
+      const token = await getToken();
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const res = await authFetch(`${BASE_URL}/trades/confirm`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(orderPayload)
       });
 
       if (res.ok) {
-        Alert.alert('Order Placed Successfully', `Dispatched ${orderPayload.action} paper-trade for ${quantity} units of ${selectedTicker} at ₹${priceVal.toFixed(2)}.`);
+        const fill=await res.json();
+        if (!['EXECUTED','FILLED'].includes(fill.status)) return Alert.alert('Paper status', fill.status);
+        Alert.alert('Paper fill recorded', `Dispatched ${orderPayload.action} paper-trade for ${quantity} units of ${selectedTicker} at P ${priceVal.toFixed(2)}.`);
       } else {
-        const errData = await res.json();
-        Alert.alert('Execution Blocked', errData.detail || 'Risk circuit limits exceeded.');
+        if (res.status === 401) {
+          Alert.alert('Authentication Required', 'Please sign in to place orders.');
+        } else {
+          const errData = await res.json();
+          Alert.alert('Execution Blocked', errData.detail || 'Risk circuit limits exceeded.');
+        }
       }
     } catch (err) {
       Alert.alert('Network Error', 'Could not dispatch trade payload to backend.');
@@ -100,23 +123,23 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
 
   const getRequiredMargin = () => {
     if (!signal) return 0;
-    const priceVal = orderType === 'Market' ? (signal.price || 150.0) : parseFloat(limitPrice || 0);
+    const priceVal = orderType === 'Market' ? (signal.price) : parseFloat(limitPrice || 0);
     return priceVal * quantity;
   };
 
   const formatCurrency = (val) => {
-    return '₹' + val.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    return 'P ' + val.toLocaleString('en-IN', { maximumFractionDigits: 2 });
   };
 
-  const isHold = signal?.action === 'HOLD';
-  const confidence = signal?.confidence || 50;
+  const isHold = loading || signal?.ticker !== selectedTicker || !['BUY','SELL'].includes(signal?.action);
+  const confidence = signal?.confidence ?? 0;
 
   return (
     <ScrollView style={tw`flex-1 bg-[#F8F9FF]`} contentContainerStyle={tw`pb-32`}>
       <View style={tw`p-6 pt-6`}>
-        
+
         {/* Ticker Selector Slider (Filtered by active sector) */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={tw`mb-6`}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={tw`mb-6`}>
           {activeTickers.map((ticker) => {
             const isSelected = selectedTicker === ticker;
             return (
@@ -142,14 +165,14 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
           </View>
         ) : (
           <View style={tw`flex flex-col gap-6`}>
-            
+
             {/* Strategy Recommendation Card (Stitch Theme hero-mesh) */}
             <View style={tw`rounded-[32px] p-6 overflow-hidden relative shadow-lg`}>
               <Svg height="100%" width="100%" style={StyleSheet.absoluteFill}>
                 <Defs>
                   <LinearGradient id="heroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <Stop offset="0%" stopColor="#7c3aed" />
-                    <Stop offset="100%" stopColor="#a400b7" />
+                    <Stop offset="0%" stopColor={theme.primaryContainer} />
+                    <Stop offset="100%" stopColor={theme.secondary} />
                   </LinearGradient>
                 </Defs>
                 <Rect width="100%" height="100%" fill="url(#heroGrad)" />
@@ -161,13 +184,13 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                     <Text style={tw`text-white font-bold text-[10px] uppercase tracking-wider`}>Active Strategy</Text>
                   </View>
                 </View>
-                
+
                 <Text style={tw`text-white text-2xl font-extrabold mb-1`}>
                   {isHold ? `Neutral Stance on ${selectedTicker}` : `${signal?.action === 'BUY' ? 'Bullish Breakout' : 'Bearish Drop'} on ${selectedTicker}`}
                 </Text>
-                
+
                 <Text style={tw`text-white/80 text-xs leading-4 mb-6`}>
-                  {signal?.reasoning || 'Side-ways consolidation. Volume and indicators are neutral.'}
+                  {signal?.reasoning || 'Select a symbol with an available paper signal.'}
                 </Text>
 
                 <View style={tw`flex-row justify-between items-end`}>
@@ -179,9 +202,9 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                       </Text>
                     </View>
                   </View>
-                  
+
                   <View style={tw`items-end`}>
-                    <Text style={tw`text-white/60 text-[9px] font-bold tracking-widest`}>WIN CONFIDENCE</Text>
+                    <Text style={tw`text-white/60 text-[9px] font-bold tracking-widest`}>RULE SCORE</Text>
                     <Text style={tw`text-white font-black text-2xl mt-1`}>{confidence.toFixed(0)}%</Text>
                   </View>
                 </View>
@@ -200,7 +223,7 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                 <View style={tw`w-[48%] flex-col gap-1.5`}>
                   <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>ORDER TYPE</Text>
                   <View style={tw`flex-row bg-gray-100 p-1 rounded-xl`}>
-                    {['Market', 'Limit'].map((type) => {
+                    {['Market'].map((type) => {
                       const isSelected = orderType === type;
                       return (
                         <TouchableOpacity
@@ -221,11 +244,11 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
               {/* Price & Lots Grid */}
               <View style={tw`flex-row justify-between items-center pt-4 border-t border-gray-100 mb-4`}>
                 <View style={tw`w-[48%] flex-col gap-1.5`}>
-                  <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>PRICE (₹)</Text>
+                  <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>PRICE (P )</Text>
                   {orderType === 'Market' ? (
                     <View style={tw`bg-gray-100 rounded-xl py-3 px-4 opacity-60`}>
                       <Text style={tw`text-[#0b1c30] font-bold text-sm`}>
-                        {signal?.price ? signal.price.toFixed(2) : '150.00'}
+                        {signal?.price ? signal.price.toFixed(2) : '—'}
                       </Text>
                     </View>
                   ) : (
@@ -240,14 +263,14 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                 <View style={tw`w-[48%] flex-col gap-1.5`}>
                   <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>LOT QUANTITY</Text>
                   <View style={tw`flex-row items-center bg-gray-100 rounded-xl overflow-hidden justify-between`}>
-                    <TouchableOpacity 
+                    <TouchableOpacity
                       onPress={() => setQuantity(q => Math.max(1, q - 1))}
                       style={tw`px-4 py-3 bg-gray-200/50`}
                     >
                       <Text style={tw`text-[#7b7487] font-bold`}>-</Text>
                     </TouchableOpacity>
                     <Text style={tw`font-bold text-sm text-[#0b1c30]`}>{quantity}</Text>
-                    <TouchableOpacity 
+                    <TouchableOpacity
                       onPress={() => setQuantity(q => q + 1)}
                       style={tw`px-4 py-3 bg-gray-200/50`}
                     >
@@ -275,7 +298,7 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
               <View style={tw`flex flex-col gap-4`}>
                 <View style={tw`flex-row justify-between`}>
                   <View style={tw`w-[48%] flex-col gap-1.5`}>
-                    <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>TRIGGER PRICE</Text>
+                    <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>TRIGGER (NOTE ONLY)</Text>
                     <View style={tw`relative justify-center`}>
                       <TextInput
                         value={triggerPrice}
@@ -289,7 +312,7 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                     </View>
                   </View>
                   <View style={tw`w-[48%] flex-col gap-1.5`}>
-                    <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>TARGET LEVEL</Text>
+                    <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>TARGET (NOTE ONLY)</Text>
                     <View style={tw`relative justify-center`}>
                       <TextInput
                         value={targetLevel}
@@ -305,7 +328,7 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                 </View>
 
                 <View style={tw`flex-col gap-1.5`}>
-                  <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>STOP LOSS (SL)</Text>
+                  <Text style={tw`text-[#7b7487] text-[10px] font-bold tracking-wider`}>STOP (NOTE ONLY) (SL)</Text>
                   <View style={tw`relative justify-center`}>
                     <TextInput
                       value={stopLoss}
@@ -319,23 +342,12 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
                   </View>
                 </View>
 
-                <View style={tw`pt-4 border-t border-gray-100 flex-row items-center justify-between`}>
-                  <View>
-                    <Text style={tw`text-xs font-bold text-[#0b1c30]`}>Trailing Stop Loss</Text>
-                    <Text style={tw`text-[10px] text-[#7b7487]`}>Locks in gains as the asset price trends upward.</Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => setTrailingSL(!trailingSL)}
-                    style={tw`px-3 py-1.5 rounded-full ${trailingSL ? 'bg-[#630ed4]' : 'bg-gray-200'}`}
-                  >
-                    <Text style={tw`text-[10px] font-bold text-white`}>{trailingSL ? 'ACTIVE' : 'OFF'}</Text>
-                  </TouchableOpacity>
-                </View>
+                <Text style={{fontSize:13,color:'#625876'}}>Immediate simulated fill only. Use Strategy lab to replay a stop, target or news event.</Text>
               </View>
             </View>
 
             {/* Place Order Button */}
-            <TouchableOpacity 
+            <TouchableOpacity
               onPress={handlePlaceOrder}
               disabled={executing || isHold}
               style={[tw`rounded-[32px] py-4 items-center justify-center flex-row gap-2`, styles.matteButton, isHold && tw`opacity-50`]}
@@ -345,7 +357,7 @@ export default function RecommendationsScreen({ activeSector, selectedTicker, se
               ) : (
                 <>
                   <Text style={tw`text-white font-bold text-lg`}>🚀</Text>
-                  <Text style={tw`text-white font-bold text-base`}>Place Live Order</Text>
+                  <Text style={tw`text-white font-bold text-base`}>Record paper fill</Text>
                 </>
               )}
             </TouchableOpacity>

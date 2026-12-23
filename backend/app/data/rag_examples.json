@@ -1,0 +1,23 @@
+[
+  {
+    "ticker": "ANY",
+    "indicators": {"rsi": 28.0, "ema_short": 98.0, "ema_long": 100.0, "atr": 1.5},
+    "label": "Oversold small reversal",
+    "outcome": "BUY then modest profit",
+    "notes": "RSI deeply oversold, small bullish reversal followed, news neutral."
+  },
+  {
+    "ticker": "AAPL.NS",
+    "indicators": {"rsi": 72.0, "ema_short": 155.0, "ema_long": 145.0, "atr": 3.2},
+    "label": "Overbought breakout",
+    "outcome": "SELL or wait for pullback",
+    "notes": "High RSI with expansion; news slightly negative."
+  },
+  {
+    "ticker": "BTCUSDT",
+    "indicators": {"rsi": 45.0, "ema_short": 30100.0, "ema_long": 30000.0, "atr": 200.0},
+    "label": "Flat consolidation",
+    "outcome": "HOLD",
+    "notes": "Neutral volumes and mixed news."
+  }
+]

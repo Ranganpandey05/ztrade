@@ -1,4 +1,5 @@
-import yfinance as yf
+from zlib import crc32
+from ..config import settings
 import pandas as pd
 import numpy as np
 import asyncio
@@ -31,23 +32,23 @@ class YFinanceConnector:
     def _generate_mock_history(self, ticker: str, days: int = 60) -> pd.DataFrame:
         """Generates a synthetic random walk DataFrame for stocks/commodities fallback."""
         base_price = DEFAULT_PRICES.get(ticker.upper(), 150.0)
-        
-        np.random.seed(hash(ticker) % (2**32)) # consistent seed per ticker
+
+        rng = np.random.default_rng(crc32(ticker.upper().encode()))
         dates = [datetime.now() - timedelta(days=i) for i in range(days)]
         dates.reverse()
-        
+
         closes = []
         curr = base_price
         for _ in range(days):
-            pct_change = np.random.normal(0.0005, 0.015) # average positive drift, 1.5% std
+            pct_change = rng.normal(0.0005, 0.015) # average positive drift, 1.5% std
             curr = curr * (1 + pct_change)
             closes.append(curr)
-            
-        opens = [c * (1 + np.random.normal(0, 0.005)) for c in closes]
-        highs = [max(o, c) * (1 + abs(np.random.normal(0, 0.01))) for o, c in zip(opens, closes)]
-        lows = [min(o, c) * (1 - abs(np.random.normal(0, 0.01))) for o, c in zip(opens, closes)]
-        volumes = [int(np.random.normal(1000000, 200000)) for _ in range(days)]
-        
+
+        opens = [c * (1 + rng.normal(0, 0.005)) for c in closes]
+        highs = [max(o, c) * (1 + abs(rng.normal(0, 0.01))) for o, c in zip(opens, closes)]
+        lows = [min(o, c) * (1 - abs(rng.normal(0, 0.01))) for o, c in zip(opens, closes)]
+        volumes = [int(rng.normal(1000000, 200000)) for _ in range(days)]
+
         df = pd.DataFrame({
             "Open": opens,
             "High": highs,
@@ -59,8 +60,12 @@ class YFinanceConnector:
         return df
 
     async def get_historical_data(self, ticker: str, period: str = "1mo", interval: str = "1d") -> pd.DataFrame:
-        """Fetch historical data for a given stock ticker, falling back to mock data on rate limit."""
+        """Fetch historical data for a given stock ticker, using synthetic data in offline mode."""
+        if not settings.ENABLE_EXTERNAL_DATA:
+            length = {"3mo": 90, "6mo": 180}.get(period, 30)
+            return self._generate_mock_history(ticker, 365).tail(length)
         try:
+            import yfinance as yf
             loop = asyncio.get_running_loop()
             ticker_obj = yf.Ticker(ticker)
             df = await loop.run_in_executor(None, lambda: ticker_obj.history(period=period, interval=interval))
@@ -68,14 +73,16 @@ class YFinanceConnector:
                 raise ValueError("Empty DataFrame returned from yfinance")
             return df
         except Exception as e:
-            print(f"yfinance error fetching historical data for {ticker}: {str(e)}. Using fallback mock data.")
-            # Fallback to generating simulated historical data
-            days = 90 if "3mo" in period or "6mo" in period else 30
-            return self._generate_mock_history(ticker, days=days)
+            raise RuntimeError("Market data unavailable") from e
 
     async def get_quote(self, ticker: str) -> Dict[str, Any]:
-        """Fetch current quote for a given stock ticker, falling back to cached defaults on rate limit."""
+        """Return the last demo close or request a provider quote explicitly."""
+        if not settings.ENABLE_EXTERNAL_DATA:
+            bars = self._generate_mock_history(ticker, 365)
+            return {"ticker": ticker, "current_price": float(bars.Close.iloc[-1]),
+                    "previous_close": float(bars.Close.iloc[-2]), "volume": int(bars.Volume.iloc[-1])}
         try:
+            import yfinance as yf
             loop = asyncio.get_running_loop()
             ticker_obj = yf.Ticker(ticker)
             info = await loop.run_in_executor(None, lambda: ticker_obj.info)
@@ -88,13 +95,6 @@ class YFinanceConnector:
                 "volume": info.get("volume", 0),
             }
         except Exception as e:
-            print(f"yfinance error fetching quote for {ticker}: {str(e)}. Using fallback default stats.")
-            base_price = DEFAULT_PRICES.get(ticker.upper(), 150.0)
-            return {
-                "ticker": ticker,
-                "current_price": base_price * (1 + np.random.normal(0, 0.002)), # add micro fluctuation
-                "previous_close": base_price,
-                "volume": 1200000,
-            }
+            raise RuntimeError("Market data unavailable") from e
 
 yfinance_connector = YFinanceConnector()

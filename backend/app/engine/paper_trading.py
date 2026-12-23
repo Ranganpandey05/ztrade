@@ -9,19 +9,19 @@ class PaperTradingEngine:
         if not user:
             trade.status = "REJECTED"
             return trade
-            
+
         total_cost = trade.quantity * trade.price
-        
+
         if trade.action == "BUY":
             if user.cash < total_cost:
                 trade.status = "REJECTED"
             else:
                 user.cash -= total_cost
-                
+
                 stmt = select(Holding).where(Holding.user_id == user.id, Holding.ticker == trade.ticker)
                 result = await db.execute(stmt)
                 holding = result.scalar_one_or_none()
-                
+
                 if holding:
                     total_value = (holding.quantity * holding.avg_price) + total_cost
                     holding.quantity += trade.quantity
@@ -35,14 +35,14 @@ class PaperTradingEngine:
                         avg_price=trade.price
                     )
                     db.add(holding)
-                    
+
                 trade.status = "FILLED"
-                
+
         elif trade.action == "SELL":
             stmt = select(Holding).where(Holding.user_id == user.id, Holding.ticker == trade.ticker)
             result = await db.execute(stmt)
             holding = result.scalar_one_or_none()
-            
+
             if holding and holding.quantity >= trade.quantity:
                 user.cash += total_cost
                 holding.quantity -= trade.quantity
@@ -51,9 +51,8 @@ class PaperTradingEngine:
                 trade.status = "FILLED"
             else:
                 trade.status = "REJECTED"
-                
-        await db.commit()
-        await db.refresh(trade)
+
+        await db.flush()
         return trade
 
 paper_trading_engine = PaperTradingEngine()

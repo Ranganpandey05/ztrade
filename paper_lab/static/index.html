@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>ZTradeNeo • Paper trading lab</title>
+<link rel="stylesheet" href="./static/style.css">
+<script src="./static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#workspace">Skip to workspace</a>
+<header><div class="wrap bar">
+<a href="#workspace" class="brand" aria-label="ZTradeNeo"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="M7 9h17L8 23h17M6 17l5-4m10 6 5-4" stroke="#071919" stroke-width="3" fill="none"/></svg><strong>ZTrade<span>Neo</span></strong></a>
+<nav aria-label="Sections"><a href="#workspace">Workspace</a><a href="#model-report">Model report</a><a href="#activity">Event log</a></nav>
+<span class="pill paper">Paper simulation</span>
+</div></header>
+<main class="wrap" id="workspace">
+<div class="row top"><div><h1>Strategy lab</h1><p>Fictional markets · Synthetic prices and headlines · No broker connection</p></div><button id="refresh" class="compact" type="button">↻ Refresh</button></div>
+<div class="symbols" role="group" aria-label="Choose a simulated market">
+<button data-symbol="NOVA.IN" aria-pressed="true"><b>NOVA.IN</b><span>India · Equity</span></button>
+<button data-symbol="ORBIT.US" aria-pressed="false"><b>ORBIT.US</b><span>US · Equity</span></button>
+<button data-symbol="COIN.SIM" aria-pressed="false"><b>COIN.SIM</b><span>Crypto</span></button>
+<button data-symbol="GOLD.SIM" aria-pressed="false"><b>GOLD.SIM</b><span>Commodity</span></button>
+</div>
+<div id="message" role="status" aria-live="polite" class="notice">Loading the simulated market…</div>
+<noscript>Enable JavaScript and open the app from its local server.</noscript>
+<div id="desk" class="desk" hidden>
+<section class="panel chart-panel" aria-labelledby="asset">
+<div class="row"><h2 id="asset">NOVA.IN</h2><div class="segments" role="group" aria-label="Historical bars shown"><button data-bars="30" aria-pressed="false">30</button><button data-bars="60" aria-pressed="false">60</button><button data-bars="90" aria-pressed="true">90 bars</button></div></div>
+<div class="quote"><strong id="quote"></strong><span id="change"></span></div>
+<div class="chart"><svg id="chart" role="img" aria-label="Synthetic price chart"></svg></div>
+<div class="row chart-key"><span><i></i>Close</span><span class="gain"><i></i>Target</span><span class="loss"><i></i>Stop</span><span id="readout"></span></div>
+</section>
+<section class="panel ticket" aria-labelledby="ticket-title">
+<div class="row"><h2 id="ticket-title">Position plan</h2><span id="state" class="pill">Preview</span></div>
+<form id="inputs">
+<label>Equity · credits<input type="number" required name="equity" id="equity" min="1000" max="10000000" step="any" value="100000" inputmode="decimal"></label>
+<label>Risk budget · %<input type="number" required name="risk_pct" id="risk" min="0.1" max="2" step="any" value="0.5" inputmode="decimal"></label>
+<button type="submit" id="recalc" hidden>Update preview</button>
+</form>
+<div class="levels"><div><small>Entry</small><b id="entry"></b></div><div><small>Stop loss</small><b id="stop" class="loss"></b></div><div><small>Take profit</small><b id="target" class="gain"></b></div></div>
+<dl class="facts">
+<div><dt>Position size</dt><dd id="qty"></dd></div><div><dt>Capital used</dt><dd id="notional"></dd></div>
+<div><dt>Planned risk / budget</dt><dd id="risk-amount"></dd></div><div><dt>Stop / reward</dt><dd>2 × ATR / 2R</dd></div>
+</dl>
+<button class="primary" data-kind="OPEN" id="open">Open paper position</button>
+<button class="caution" data-kind="CLOSE" id="close" hidden>Close paper position</button>
+<button data-kind="RESET" id="reset" hidden>Reset position</button>
+<p class="hint" id="plan-note"></p>
+<details><summary>How sizing works</summary><p>Stop distance is twice the average true range (ATR), rounded up to a cent. The target is twice that distance above entry. The quantity is capped by both the cash available and the risk budget divided by stop distance. A gap may exceed the planned loss.</p></details>
+</section>
+<section class="panel strategy" aria-labelledby="strategy-title">
+<div class="row"><h2 id="strategy-title">Strategy selection</h2><span id="action" class="pill"></span></div>
+<div class="leader"><div><small id="pick-label">Selected strategy</small><strong id="strategy"></strong></div><div><small>Model estimate</small><strong id="confidence"></strong></div></div>
+<div id="candidates"></div>
+<p class="hint" id="scope"></p><a class="report-link" href="#model-report">Check held-out results ↓</a>
+</section>
+<section class="panel monitor" aria-labelledby="guard-title">
+<div class="row"><h2 id="guard-title">Position safeguards</h2><span class="micro" id="guard-state"></span></div>
+<div class="mark-line"><span>Paper P&amp;L <b id="pnl"></b></span><span>Mark <b id="mark"></b></span></div>
+<p id="reason" aria-live="polite"></p>
+<fieldset><legend>Simulate price movement</legend>
+<div class="btn-set ticks"><button data-kind="UP">Tick up</button><button data-kind="DOWN">Tick down</button><button data-kind="STOP">Hit stop</button><button data-kind="TARGET">Hit target</button></div>
+</fieldset>
+<fieldset><legend>Simulate a news event</legend>
+<div class="btn-set"><button data-kind="RUMOR">Rumour</button><button data-kind="CLEAR">All clear</button><button data-kind="THREAT" class="caution">Verified threat</button></div>
+</fieldset>
+<p class="hint">A rumour flags the position for review. A verified threat triggers a simulated exit. Paper P&amp;L excludes fees.</p>
+<button data-kind="REPLAY" id="replay">Run news replay</button>
+<details id="feed"><summary>Test a custom news alert</summary>
+<p>Send two high-severity reports from different fictional sources with the same incident ID and matching adverse term. A single alert can pause the position. Corroboration can close it. These sources are simulated.</p>
+<form id="feed-form">
+<label>Incident ID<input id="incident" value="event-01" pattern="[a-zA-Z0-9_\-]{1,36}" maxlength="36" required></label>
+<label>Source<select id="feed-source"><option>Demo wire</option><option>Demo issuer</option><option>Demo exchange</option></select></label>
+<label>Severity<select id="severity"><option>HIGH</option><option>LOW</option><option>CRITICAL</option></select></label>
+<label>Simulated headline<input id="headline" value="Issuer reports a trading halt" minlength="3" maxlength="240" required></label>
+<button id="submit-feed" type="submit">Process bulletin</button>
+</form><p class="hint" id="feed-note" role="status"></p></details>
+</section>
+<section id="model-report" class="panel wide" aria-labelledby="report-title">
+<div class="row"><h2 id="report-title">Model report</h2><span class="micro">Synthetic holdout</span></div>
+<dl class="results">
+<div><dt>Samples</dt><dd id="samples"></dd></div><div><dt>Coverage</dt><dd id="coverage"></dd></div>
+<div><dt>Hit rate</dt><dd id="hit"></dd></div><div><dt>Model Brier</dt><dd id="brier"></dd></div>
+<div><dt>Baseline Brier</dt><dd id="baseline"></dd></div>
+</dl><p class="hint" id="evaluation-note"></p>
+</section>
+<section id="activity" class="panel wide" aria-labelledby="log-title">
+<div class="row"><h2 id="log-title">Event log</h2><a id="export-log" download>Export log</a></div>
+<ol id="events"></ol>
+<p id="empty-log" class="hint">Open a paper position to record decisions and simulated market events.</p>
+</section>
+</div></main>
+<footer class="wrap">ZTradeNeo · Local research workspace. Simulated outcomes cannot establish live performance.</footer>
+</body></html>

@@ -1,16 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Platform, StyleSheet } from 'react-native';
+import theme from '../theme';
 import tw from 'twrnc';
 import Svg, { Rect, Line, Circle } from 'react-native-svg';
 
-const BASE_URL = Platform.OS === 'android' ? 'http://10.0.2.2:8000' : 'http://localhost:8000';
+import { BASE_URL } from '../endpoint';
 
-const TICKERS_BY_SECTOR = {
-  indian: ['RELIANCE', 'TCS', 'HDFCBANK'],
-  us: ['AAPL', 'TSLA', 'NVDA', 'MSFT'],
-  crypto: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
-  commodities: ['GC=F', 'CL=F', 'SI=F']
-};
+// We'll fetch tickers dynamically from backend per sector
 
 export default function DetailScreen({ activeSector, selectedTicker, setSelectedTicker, onSearchPress }) {
   const [candles, setCandles] = useState([]);
@@ -18,48 +14,47 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
   const [newsList, setNewsList] = useState([]);
   const [avgSentiment, setAvgSentiment] = useState(0.0);
   const [loading, setLoading] = useState(true);
+  const [activeTickers, setActiveTickers] = useState([]);
 
-  // Filter tickers list based on the active sector
-  const activeTickers = TICKERS_BY_SECTOR[activeSector] || TICKERS_BY_SECTOR['indian'];
-
-  // Auto-sync ticker if the selected one is not in the active sector list
+  // Fetch tickers for sector and auto-sync selected ticker
   useEffect(() => {
-    if (!activeTickers.includes(selectedTicker)) {
-      setSelectedTicker(activeTickers[0]);
-    }
+    const fetchTickers = async () => {
+      try {
+        const res = await fetch(`${BASE_URL}/market/tickers?sector=${activeSector}`);
+        if (res.ok) {
+          const list = await res.json();
+          const mapped = (list || []).map(it => it.ticker || it.ticker);
+          setActiveTickers(mapped);
+          if (!mapped.includes(selectedTicker)) setSelectedTicker(mapped[0]);
+        }
+      } catch (e) {
+        console.log('Failed to load tickers for sector', e);
+      }
+    };
+    fetchTickers();
   }, [activeSector]);
 
   useEffect(() => {
     if (activeTickers.includes(selectedTicker)) {
       fetchTickerDetails(selectedTicker);
     }
-  }, [selectedTicker]);
+  }, [selectedTicker, activeTickers]);
 
   const fetchTickerDetails = async (ticker) => {
     try {
-      setLoading(true);
-      
-      // 1. Fetch Signals & Historical Candles
-      const signalRes = await fetch(`${BASE_URL}/signals/${ticker}`);
-      if (signalRes.ok) {
-        const sigData = await signalRes.json();
-        const currentPrice = sigData.price || 150.0;
-        const mockCandles = [];
-        let curr = currentPrice * 0.95;
-        for (let i = 0; i < 15; i++) {
-          const change = (Math.random() - 0.48) * (currentPrice * 0.02);
-          const open = curr;
-          const close = curr + change;
-          const high = Math.max(open, close) + Math.random() * (currentPrice * 0.01);
-          const low = Math.min(open, close) - Math.random() * (currentPrice * 0.01);
-          mockCandles.push({ open, high, low, close });
-          curr = close;
-        }
-        setCandles(mockCandles);
+      setLoading(true); setBacktestStats(null); setNewsList([]); setAvgSentiment(0); setCandles([]);
+
+      // Fetch unified candles endpoint
+      const candlesRes = await fetch(`${BASE_URL}/market/candles/${ticker}?limit=120`);
+      if (candlesRes.ok) {
+        const clist = await candlesRes.json();
+        // Convert to simple candles array {open, high, low, close}
+        const simple = clist.map(c => ({ open: c.open, high: c.high, low: c.low, close: c.close }));
+        setCandles(simple.slice(-120));
       }
 
       // 2. Fetch Backtest stats
-      const backtestRes = await fetch(`${BASE_URL}/backtest/run?ticker=${ticker}`);
+      const backtestRes = await fetch(`${BASE_URL}/backtest/run?ticker=${encodeURIComponent(ticker)}`, {method:"POST"});
       if (backtestRes.ok) {
         setBacktestStats(await backtestRes.json());
       }
@@ -86,7 +81,7 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
 
   const getSvgCoordinates = (candlesList) => {
     if (candlesList.length === 0) return [];
-    
+
     const prices = candlesList.flatMap(c => [c.open, c.high, c.low, c.close]);
     const maxPrice = Math.max(...prices);
     const minPrice = Math.min(...prices);
@@ -115,14 +110,14 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
   return (
     <ScrollView style={tw`flex-1 bg-[#F8F9FF]`} contentContainerStyle={tw`pb-32`}>
       <View style={tw`p-6 pt-6`}>
-        
+
         {/* App Title & Subtitle */}
         <View style={tw`flex-row justify-between items-center mb-6`}>
           <View>
             <Text style={tw`text-[#7b7487] text-xs font-bold uppercase tracking-wider`}>Asset Analytics</Text>
             <Text style={tw`text-[#0b1c30] text-2xl font-extrabold tracking-tight mt-0.5`}>ZTrade Engine</Text>
           </View>
-          <TouchableOpacity 
+          <TouchableOpacity
             onPress={onSearchPress}
             style={tw`w-10 h-10 rounded-full bg-[#E5EEFF] justify-center items-center`}
           >
@@ -160,13 +155,13 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
 
             {/* Candlestick SVG Chart Container */}
             <View style={[tw`bg-white rounded-[32px] p-6 border border-[#E7E8EA]`, styles.glassCard]}>
-              <Text style={tw`text-[#0b1c30] font-bold text-sm mb-4`}>{selectedTicker} Candle Watch (15D)</Text>
-              
+              <Text style={tw`text-[#0b1c30] font-bold text-sm mb-4`}>{selectedTicker} Simulated candles</Text>
+
               <View style={tw`h-44 justify-center items-center`}>
                 <Svg height="160" width="300">
                   {svgCandles.map((coord, i) => {
                     const color = coord.isBullish ? '#007650' : '#ba1a1a';
-                    const bodyWidth = 10;
+                    const bodyWidth = Math.min(8, 245 / Math.max(1, svgCandles.length));
                     return (
                       <React.Fragment key={i}>
                         <Line
@@ -197,43 +192,43 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
             <View style={tw`flex-row flex-wrap justify-between`}>
               <View style={[tw`w-[48%] bg-white p-4 rounded-[24px] border border-[#E7E8EA] mb-3`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-1`}>Total Trades</Text>
-                <Text style={tw`text-[#0b1c30] text-lg font-bold`}>{backtestStats?.total_trades || 8}</Text>
+                <Text style={tw`text-[#0b1c30] text-lg font-bold`}>{backtestStats?.total_trades ?? '—'}</Text>
               </View>
               <View style={[tw`w-[48%] bg-white p-4 rounded-[24px] border border-[#E7E8EA] mb-3`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-1`}>Win Rate</Text>
-                <Text style={tw`text-[#007650] text-lg font-bold`}>{backtestStats?.win_rate_pct?.toFixed(1) || '62.5'}%</Text>
+                <Text style={tw`text-[#007650] text-lg font-bold`}>{backtestStats?.win_rate_pct?.toFixed(1) ?? '—'}%</Text>
               </View>
               <View style={[tw`w-[48%] bg-white p-4 rounded-[24px] border border-[#E7E8EA] mb-3`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-1`}>Total Return</Text>
-                <Text style={tw`text-[#007650] text-lg font-bold`}>+{backtestStats?.total_return_pct?.toFixed(1) || '14.2'}%</Text>
+                <Text style={tw`text-[#007650] text-lg font-bold`}>{backtestStats?.total_return_pct?.toFixed(1) ?? '—'}%</Text>
               </View>
               <View style={[tw`w-[48%] bg-white p-4 rounded-[24px] border border-[#E7E8EA] mb-3`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-1`}>Max Drawdown</Text>
-                <Text style={tw`text-[#ba1a1a] text-lg font-bold`}>-{backtestStats?.max_drawdown_pct || '8.4'}%</Text>
+                <Text style={tw`text-[#ba1a1a] text-lg font-bold`}>{backtestStats?.max_drawdown_pct ?? '—'}%</Text>
               </View>
               <View style={[tw`w-[48%] bg-white p-4 rounded-[24px] border border-[#E7E8EA] mb-3`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-1`}>Sharpe Ratio</Text>
-                <Text style={tw`text-[#0b1c30] text-lg font-bold`}>{backtestStats?.sharpe_ratio?.toFixed(2) || '1.64'}</Text>
+                <Text style={tw`text-[#0b1c30] text-lg font-bold`}>{backtestStats?.sharpe_ratio?.toFixed(2) ?? '—'}</Text>
               </View>
               <View style={[tw`w-[48%] bg-white p-4 rounded-[24px] border border-[#E7E8EA] mb-3`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-1`}>Sortino Ratio</Text>
-                <Text style={tw`text-[#0b1c30] text-lg font-bold`}>{backtestStats?.sortino_ratio?.toFixed(2) || '1.85'}</Text>
+                <Text style={tw`text-[#0b1c30] text-lg font-bold`}>{backtestStats?.sortino_ratio?.toFixed(2) ?? '—'}</Text>
               </View>
             </View>
 
             {/* Sentiment Gauge */}
             <View style={[tw`bg-white rounded-[32px] p-5 border border-[#E7E8EA]`, styles.glassCard]}>
-              <Text style={tw`text-[#0b1c30] font-bold mb-3 text-sm`}>Media Sentiment Gauge (VADER)</Text>
+              <Text style={tw`text-[#0b1c30] font-bold mb-3 text-sm`}>Headline keyword score</Text>
               <View style={tw`flex-row justify-between text-[10px] font-bold mb-2 uppercase`}>
                 <Text style={tw`text-[#ba1a1a]`}>Bearish</Text>
                 <Text style={tw`text-[#007650]`}>Bullish</Text>
               </View>
               <View style={tw`h-3 rounded-full bg-gray-200 flex-row overflow-hidden relative`}>
-                <View 
+                <View
                   style={[
                     tw`h-full`,
                     { width: `${sentimentWidth}%`, backgroundColor: avgSentiment >= 0 ? '#007650' : '#ba1a1a' }
-                  ]} 
+                  ]}
                 />
               </View>
               <Text style={tw`text-center mt-3 text-gray-500 text-xs font-semibold`}>
@@ -242,7 +237,7 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
             </View>
 
             {/* News Feed */}
-            <Text style={tw`text-base font-bold text-[#0b1c30] tracking-tight`}>Sentiment RSS Ingestion</Text>
+            <Text style={tw`text-base font-bold text-[#0b1c30] tracking-tight`}>News · optional external feed</Text>
             {newsList.length === 0 ? (
               <View style={[tw`bg-white rounded-[32px] p-6 border border-[#E7E8EA] items-center`, styles.glassCard]}>
                 <Text style={tw`text-gray-400 text-xs`}>No recent news headlines available.</Text>
@@ -252,7 +247,7 @@ export default function DetailScreen({ activeSector, selectedTicker, setSelected
                 {newsList.map((item, idx) => {
                   const sentimentColor = item.sentiment_score > 0.15 ? 'text-[#007650]' : item.sentiment_score < -0.15 ? 'text-[#ba1a1a]' : 'text-gray-500';
                   const sentimentBg = item.sentiment_score > 0.15 ? 'bg-[#4edea3]/20' : item.sentiment_score < -0.15 ? 'bg-[#ba1a1a]/10' : 'bg-gray-100';
-                  
+
                   return (
                     <View key={idx} style={[
                       tw`bg-white p-5 rounded-[28px] border border-[#E7E8EA] flex-col gap-2`,
